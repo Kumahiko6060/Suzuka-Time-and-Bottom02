@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>F4 PRO GATEWAY v2.6</title>
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Roboto+Condensed:wght@700&display=swap');
+        body { margin: 0; background: #000; color: #eee; font-family: 'Roboto Condensed', sans-serif; height: 100dvh; display: flex; flex-direction: column; overflow: hidden; }
+        #header { padding: 15px; display: flex; justify-content: space-between; align-items: center; background: #1a1a1a; border-bottom: 2px solid #333; }
+        #indicator { width: 16px; height: 16px; border-radius: 50%; background: #444; }
+        #status_display { font-size: 7vw; color: #00d4ff; letter-spacing: 1px; }
+        #car_no_setup { background: #222; padding: 12px 20px; display: flex; align-items: center; gap: 15px; border-bottom: 1px solid #333; }
+        #car_no_setup label { font-size: 14px; color: #aaa; }
+        #input_car_no { width: 70px; padding: 8px; background: #111; border: 1px solid #444; color: #fff; font-size: 22px; font-weight: 700; text-align: center; border-radius: 6px; }
+        #log { flex: 1; font-family: 'Courier New', monospace; font-size: 3.8vw; color: #bbb; background: #080808; padding: 15px; overflow-y: auto; line-height: 1.4; }
+        .log-entry { border-left: 3px solid #333; padding-left: 10px; margin-bottom: 4px; }
+        .log-success { color: #4cd964; border-left-color: #4cd964; }
+        .controls { padding: 20px; display: flex; flex-direction: column; gap: 12px; background: #1a1a1a; padding-bottom: 40px; }
+        .btn { padding: 22px; border: none; border-radius: 14px; color: #fff; font-size: 22px; font-weight: 700; cursor: pointer; }
+        #connect_btn { background: #007aff; }
+        #full_test_btn { background: #222; border: 2px solid #ff3b30; color: #ff3b30; }
+    </style>
+</head>
+<body>
+
+<div id="header">
+    <div id="indicator"></div>
+    <div id="status_display">STANDBY</div>
+    <div style="font-size: 12px; color: #555;">v2.6 DELTA-MODE</div>
+</div>
+
+<div id="car_no_setup">
+    <label>CAR NUMBER</label>
+    <input type="number" id="input_car_no" value="9">
+</div>
+
+<div id="log">SYSTEM READY...</div>
+
+<div class="controls">
+    <button id="connect_btn" class="btn">CONNECT M5StickC</button>
+    <button id="full_test_btn" class="btn">ALL POINTS TEST SEND</button>
+</div>
+
+<script>
+    const GOOGLE_SHEET_URL = "https://script.google.com/macros/s/AKfycbyNIzYchHg_J0obGf2vFYR3f-81mp6s31vteG7-KYt0WbEORWmrnZZLaKxVp-lvzZeL/exec";
+    let carNo = localStorage.getItem('f4_car_no') || "9";
+    const carInput = document.getElementById('input_car_no');
+    carInput.value = carNo;
+
+    carInput.onchange = () => {
+        carNo = carInput.value;
+        localStorage.setItem('f4_car_no', carNo);
+        updateLog(`Car set to #${carNo}`, "success");
+    };
+
+    function updateLog(msg, type = "") {
+        const logDiv = document.getElementById('log');
+        const time = new Date().toLocaleTimeString('ja-JP', {hour12:false}).split(':').slice(1).join(':');
+        const className = type === "success" ? "log-success" : "";
+        logDiv.innerHTML = `<div class="log-entry ${className}">[${time}] ${msg}</div>` + logDiv.innerHTML;
+    }
+
+    async function send(data) {
+        data.car_no = carNo;
+        try {
+            await fetch(GOOGLE_SHEET_URL, { method: "POST", mode: "no-cors", body: JSON.stringify(data) });
+            return true;
+        } catch (e) { return false; }
+    }
+
+    document.getElementById('full_test_btn').onclick = async () => {
+        const btn = document.getElementById('full_test_btn');
+        btn.disabled = true;
+        updateLog(`--- DELTA TEST START ---`);
+        document.getElementById('indicator').style.background = "#ff9500";
+
+        // セクタータイム（区間タイム）のダミー
+        const sectorTimes = { "S1": "24.520", "S2": "20.150", "S3": "39.800", "S4": "36.030" };
+        
+        // 各計測地点のデルタ（-0.21とか+0.05とか）
+        const pGates = ["P1","P2","P3","S1","P5","S2","P7","P8","P9","S3","P11","P12"];
+        for (let i = 0; i < pGates.length; i++) {
+            let pId = pGates[i];
+            let payload = { status: pId };
+            // 現実的なデルタ値をランダム生成
+            let deltaVal = (Math.random() * 0.4 - 0.2).toFixed(2); 
+            payload["p" + (i + 1)] = deltaVal;
+            
+            // S1, S2, S3の場合はセクタータイムも同梱
+            if(pId === "S1") payload.sector_val = sectorTimes.S1;
+            if(pId === "S2") payload.sector_val = sectorTimes.S2;
+            if(pId === "S3") payload.sector_val = sectorTimes.S3;
+
+            await send(payload);
+            updateLog(`Sent ${pId}: ⊿${deltaVal}`);
+        }
+
+        // LAP送信
+        await send({ status: "LAP", lap_time: "2:00.500", s4_val: sectorTimes.S4, v_max: "238.2" });
+        updateLog(`Sent LAP: 2:00.500`, "success");
+
+        // BOTTOM送信
+        for (let j = 1; j <= 15; j++) {
+            await send({ status: "BOTTOM", gate_name: "T"+j, bottom_val: (70 + Math.random()*50).toFixed(1) });
+        }
+
+        updateLog("--- ALL SYNCED ---", "success");
+        document.getElementById('indicator').style.background = "#4cd964";
+        btn.disabled = false;
+    };
+
+    // HTMLの108行目〜112行目あたりをこれに差し替えて保存してください
+document.getElementById('connect_btn').onclick = async () => {
+    try {
+        const device = await navigator.bluetooth.requestDevice({
+            // 名前だけでなく、UUIDを「filters」の中に直接入れるのが最も確実です
+            filters: [
+                { name: "M5_F4_TRACKER" },
+                { services: ["4fafc201-1fb5-459e-8fcc-c5c9c331914b"] }
+            ]
+        });
+        // ...以下、既存のgatt.connect()などの処理
+            const server = await device.gatt.connect();
+            const service = await server.getPrimaryService("4fafc201-1fb5-459e-8fcc-c5c9c331914b");
+            const char = await service.getCharacteristic("beb5483e-36e1-4688-b7f5-ea07361b26a8");
+            document.getElementById('connect_btn').style.display = 'none';
+            document.getElementById('status_display').innerText = "LINKED #" + carNo;
+            document.getElementById('indicator').style.background = "#4cd964";
+            char.startNotifications();
+            char.addEventListener('characteristicvaluechanged', (e) => {
+                const data = JSON.parse(new TextDecoder().decode(e.target.value));
+                send(data);
+                document.getElementById('status_display').innerText = data.status || data.gate_name;
+            });
+        } catch (e) { updateLog("BT Error", "error"); }
+    };
+</script>
+</body>
+</html>
